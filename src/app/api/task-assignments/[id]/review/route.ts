@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server';
+import { insertActivityLog } from '@/lib/supabase/service-role';
 import { NextResponse } from 'next/server';
 
 // POST /api/task-assignments/[id]/review - Review completion
@@ -13,14 +14,11 @@ export async function POST(
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('id, role')
-    .eq('id', user.id)
-    .single();
-
-  if (!profile || profile.role !== 'SUPER_ADMIN') {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  // Check active Super Admin status using RPC
+  const { data: isActiveSuperAdmin, error: rpcError } = await supabase.rpc('is_current_user_active_super_admin');
+  
+  if (rpcError || isActiveSuperAdmin !== true) {
+    return NextResponse.json({ error: 'Forbidden - active Super Admin required' }, { status: 403 });
   }
 
   const { id } = await context.params;
@@ -59,6 +57,7 @@ export async function POST(
         reviewed_by: user.id,
         reviewed_at: new Date().toISOString(),
         review_notes,
+        completed_at: new Date().toISOString(),
       })
       .eq('id', id);
 
@@ -66,7 +65,8 @@ export async function POST(
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    await supabase.from('task_activity_log').insert({
+    // Log activity using service-role client
+    const logResult = await insertActivityLog({
       task_id: assignment.task_id,
       assignment_id: id,
       actor_id: user.id,
@@ -74,6 +74,10 @@ export async function POST(
       description: 'Assignment completion approved',
       metadata: { review_notes },
     });
+    
+    if (!logResult.success) {
+      console.error('[POST /task-assignments/[id]/review] Activity log failed:', logResult.error);
+    }
   } else if (action === 'REQUEST_REVISION') {
     const { error } = await supabase
       .from('task_assignments')
@@ -89,7 +93,8 @@ export async function POST(
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    await supabase.from('task_activity_log').insert({
+    // Log activity using service-role client
+    const logResult = await insertActivityLog({
       task_id: assignment.task_id,
       assignment_id: id,
       actor_id: user.id,
@@ -97,6 +102,10 @@ export async function POST(
       description: 'Revision requested',
       metadata: { review_notes },
     });
+    
+    if (!logResult.success) {
+      console.error('[POST /task-assignments/[id]/review] Activity log failed:', logResult.error);
+    }
   }
 
   return NextResponse.json({ success: true });

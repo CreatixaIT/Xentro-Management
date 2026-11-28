@@ -1,7 +1,7 @@
 import { createClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
 import SharedLayout from '@/components/SharedLayout';
-import TasksClient from '@/components/TasksClient';
+import EmployeeTaskClient from '@/components/EmployeeTaskClient';
 
 export default async function TasksPage() {
   const supabase = await createClient();
@@ -20,7 +20,7 @@ export default async function TasksPage() {
 
   return (
     <SharedLayout profile={profile}>
-      <TasksClient />
+      <EmployeeTaskClient />
     </SharedLayout>
   );
 }

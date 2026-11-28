@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server';
+import { insertActivityLog } from '@/lib/supabase/service-role';
 import { NextResponse } from 'next/server';
 
 // GET /api/task-assignments/[id]/updates - Get daily updates for an assignment
@@ -142,18 +143,21 @@ export async function POST(
       .eq('id', id);
   }
 
-  // Update actual hours
-  if (hours_spent !== undefined) {
-    await supabase
-      .from('task_assignments')
-      .update({
-        actual_hours: (assignment.actual_hours || 0) + hours_spent,
-      })
-      .eq('id', id);
-  }
+  // Recalculate assignment actual_hours from all daily updates
+  const { data: allUpdates } = await supabase
+    .from('task_daily_updates')
+    .select('hours_spent')
+    .eq('assignment_id', id);
 
-  // Log activity
-  await supabase.from('task_activity_log').insert({
+  const totalHours = allUpdates?.reduce((sum: number, u: any) => sum + parseFloat(u.hours_spent || 0), 0) || 0;
+
+  await supabase
+    .from('task_assignments')
+    .update({ actual_hours: totalHours })
+    .eq('id', id);
+
+  // Log activity using service-role client
+  const logResult = await insertActivityLog({
     task_id: assignment.task_id,
     assignment_id: id,
     actor_id: user.id,
@@ -161,6 +165,10 @@ export async function POST(
     description: `Daily progress update submitted (${progress_percentage}%)`,
     metadata: { update_date, progress_percentage, hours_spent },
   });
+  
+  if (!logResult.success) {
+    console.error('[POST /task-assignments/[id]/updates] Activity log failed:', logResult.error);
+  }
 
   return NextResponse.json({ update });
 }

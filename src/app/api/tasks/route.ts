@@ -1,17 +1,6 @@
 import { createClient } from '@/lib/supabase/server';
+import { insertActivityLog } from '@/lib/supabase/service-role';
 import { NextResponse } from 'next/server';
-
-// Helper function to log activity
-async function logActivity(supabase: any, data: {
-  task_id: string;
-  assignment_id?: string;
-  actor_id: string;
-  event_type: string;
-  description: string;
-  metadata?: any;
-}) {
-  await supabase.from('task_activity_log').insert(data);
-}
 
 // GET /api/tasks - List tasks with filtering
 export async function GET(request: Request) {
@@ -39,46 +28,92 @@ export async function GET(request: Request) {
   const category = searchParams.get('category');
   const priority = searchParams.get('priority');
 
-  let query = supabase
+  // Execute query using manual join approach (Supabase nested select is problematic)
+  const { data: tasks, error } = await supabase
     .from('tasks')
     .select(`
-      *,
-      task_assignments (
-        id,
-        employee_id,
-        status as assignment_status,
-        progress_percentage as assignment_progress
-      ),
-      projects (
-        id,
-        name
-      )
-    `);
-
-  // Filter by employee (for employee view)
-  if (profile.role !== 'SUPER_ADMIN' && employee) {
-    query = query.eq('assigned_to', employee);
-  }
-
-  if (status) {
-    query = query.eq('status', status);
-  }
-
-  if (category) {
-    query = query.eq('category', category);
-  }
-
-  if (priority) {
-    query = query.eq('priority', priority);
-  }
-
-  const { data: tasks, error } = await query.order('created_at', { ascending: false });
+      id,
+      title,
+      description,
+      category,
+      priority,
+      project_id,
+      start_date,
+      due_date,
+      duration_days,
+      created_by,
+      status,
+      created_at,
+      updated_at
+    `)
+    .order('created_at', { ascending: false });
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  return NextResponse.json({ tasks });
+  // Fetch assignments for all tasks
+  const taskIds = tasks?.map((t: any) => t.id) || [];
+  let assignments: any[] = [];
+  if (taskIds.length > 0) {
+    const { data: assignmentData, error: assignmentError } = await supabase
+      .from('task_assignments')
+      .select(`
+        id,
+        task_id,
+        employee_id,
+        assigned_by,
+        assigned_at,
+        start_date,
+        due_date,
+        status,
+        progress_percentage,
+        actual_hours
+      `)
+      .in('task_id', taskIds);
+
+    if (!assignmentError) {
+      assignments = assignmentData || [];
+    }
+  }
+
+  // Fetch employee profiles
+  const employeeIds = new Set(assignments.map((a: any) => a.employee_id));
+  let employeeProfiles: Record<string, any> = {};
+  if (employeeIds.size > 0) {
+    const { data: profiles } = await supabase
+      .from('profiles')
+      .select('id, full_name, username')
+      .in('id', Array.from(employeeIds));
+    
+    profiles?.forEach((profile: any) => {
+      employeeProfiles[profile.id] = profile;
+    });
+  }
+
+  // Attach assignments to tasks
+  const tasksWithAssignments = tasks?.map((task: any) => ({
+    ...task,
+    task_assignments: assignments
+      .filter((a: any) => a.task_id === task.id)
+      .map((assignment: any) => ({
+        ...assignment,
+        assignment_status: assignment.status,
+        assignment_progress: assignment.progress_percentage,
+        profiles: employeeProfiles[assignment.employee_id] || null
+      }))
+  }));
+
+  // Filter by employee after fetching (for employee view or Super Admin filtering)
+  let filteredTasks = tasksWithAssignments;
+  if (profile.role !== 'SUPER_ADMIN' || employee) {
+    const targetEmployeeId = employee || user.id;
+    filteredTasks = tasksWithAssignments?.filter((task: any) => {
+      return task.task_assignments?.some((assignment: any) => assignment.employee_id === targetEmployeeId);
+    });
+  }
+
+  return NextResponse.json({ tasks: filteredTasks });
 }
 
 // POST /api/tasks - Create a new task
@@ -90,20 +125,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  // Get user profile with role
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('id, role, status')
-    .eq('id', user.id)
-    .single();
-
-  if (!profile) {
-    return NextResponse.json({ error: 'Profile not found' }, { status: 404 });
-  }
-
-  // Only SUPER_ADMIN can create tasks (for now - can be extended later)
-  if (profile.role !== 'SUPER_ADMIN') {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  // Check active Super Admin status using RPC
+  const { data: isActiveSuperAdmin, error: rpcError } = await supabase.rpc('is_current_user_active_super_admin');
+  
+  if (rpcError || isActiveSuperAdmin !== true) {
+    return NextResponse.json({ error: 'Forbidden - active Super Admin required' }, { status: 403 });
   }
 
   const body = await request.json();
@@ -136,12 +162,7 @@ export async function POST(request: Request) {
     ? Math.ceil((new Date(due_date).getTime() - new Date(start_date).getTime()) / (1000 * 60 * 60 * 24))
     : null;
 
-  // Create task using service role
-  const { data: serviceUser } = await supabase.auth.getUser();
-  if (!serviceUser) {
-    return NextResponse.json({ error: 'Service authentication failed' }, { status: 500 });
-  }
-
+  // Create task using authenticated client
   const { data: task, error: taskError } = await supabase
     .from('tasks')
     .insert({
@@ -163,14 +184,18 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: taskError.message }, { status: 500 });
   }
 
-  // Log task creation
-  await logActivity(supabase, {
+  // Log task creation using service-role client
+  const logResult = await insertActivityLog({
     task_id: task.id,
     actor_id: user.id,
     event_type: 'TASK_CREATED',
     description: `Task "${title}" created`,
     metadata: { title, category, priority },
   });
+  
+  if (!logResult.success) {
+    console.error('[POST /tasks] Activity log failed:', logResult.error);
+  }
 
   // Create assignments for each employee
   if (assigned_employees && assigned_employees.length > 0) {
@@ -189,13 +214,17 @@ export async function POST(request: Request) {
         });
 
       if (!assignmentError) {
-        await logActivity(supabase, {
+        const assignmentLogResult = await insertActivityLog({
           task_id: task.id,
           actor_id: user.id,
           event_type: 'EMPLOYEE_ASSIGNED',
           description: `Task assigned to employee ${employeeId}`,
           metadata: { employee_id: employeeId },
         });
+        
+        if (!assignmentLogResult.success) {
+          console.error('[POST /tasks] Assignment activity log failed:', assignmentLogResult.error);
+        }
       }
     }
   }

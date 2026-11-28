@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server';
+import { insertActivityLog } from '@/lib/supabase/service-role';
 import { NextResponse } from 'next/server';
 
 // PATCH /api/task-assignments/[id] - Update assignment (progress only)
@@ -38,8 +39,30 @@ export async function PATCH(
     return NextResponse.json({ error: 'Assignment not found' }, { status: 404 });
   }
 
-  // Only assigned employee or SUPER_ADMIN can update
-  if (profile.role !== 'SUPER_ADMIN' && assignment.employee_id !== user.id) {
+  // Reject updates for completed or cancelled assignments
+  if (assignment.status === 'COMPLETED' || assignment.status === 'CANCELLED') {
+    return NextResponse.json({ error: 'Cannot update completed or cancelled assignment' }, { status: 400 });
+  }
+
+  // Reject updates for assignments in REVIEW, REVISION_REQUESTED
+  if (assignment.status === 'REVIEW' || assignment.status === 'REVISION_REQUESTED') {
+    return NextResponse.json({ error: 'Cannot update assignment while in review or revision' }, { status: 400 });
+  }
+
+  // Check authorization: employee owner or active Super Admin
+  const isOwner = assignment.employee_id === user.id;
+  let isSuperAdmin = false;
+  
+  if (!isOwner) {
+    if (profile.role === 'SUPER_ADMIN') {
+      const { data: isActive } = await supabase.rpc('is_current_user_active_super_admin');
+      if (isActive === true) {
+        isSuperAdmin = true;
+      }
+    }
+  }
+
+  if (!isOwner && !isSuperAdmin) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
@@ -78,9 +101,9 @@ export async function PATCH(
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  // Log activity
+  // Log activity using service-role client
   if (progress_percentage !== undefined) {
-    await supabase.from('task_activity_log').insert({
+    const logResult = await insertActivityLog({
       task_id: assignment.task_id,
       assignment_id: id,
       actor_id: user.id,
@@ -88,6 +111,10 @@ export async function PATCH(
       description: `Progress updated to ${progress_percentage}%`,
       metadata: { progress_percentage },
     });
+    
+    if (!logResult.success) {
+      console.error('[PATCH /task-assignments/[id]] Activity log failed:', logResult.error);
+    }
   }
 
   return NextResponse.json({ assignment: updated });
@@ -105,14 +132,11 @@ export async function POST(
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('id, role')
-    .eq('id', user.id)
-    .single();
-
-  if (!profile || profile.role !== 'SUPER_ADMIN') {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  // Check active Super Admin status using RPC
+  const { data: isActiveSuperAdmin, error: rpcError } = await supabase.rpc('is_current_user_active_super_admin');
+  
+  if (rpcError || isActiveSuperAdmin !== true) {
+    return NextResponse.json({ error: 'Forbidden - active Super Admin required' }, { status: 403 });
   }
 
   const { id } = await context.params;
@@ -139,13 +163,18 @@ export async function POST(
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  await supabase.from('task_activity_log').insert({
+  // Log activity using service-role client
+  const logResult = await insertActivityLog({
     task_id: assignment.task_id,
     assignment_id: id,
     actor_id: user.id,
     event_type: 'TASK_CANCELLED',
     description: 'Assignment cancelled',
   });
+  
+  if (!logResult.success) {
+    console.error('[POST /task-assignments/[id]/cancel] Activity log failed:', logResult.error);
+  }
 
   return NextResponse.json({ success: true });
 }

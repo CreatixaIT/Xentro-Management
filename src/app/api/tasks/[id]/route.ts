@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server';
+import { insertActivityLog } from '@/lib/supabase/service-role';
 import { NextResponse } from 'next/server';
 
 // GET /api/tasks/[id] - Get single task with assignments
@@ -93,19 +94,11 @@ export async function PATCH(
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('id, role, status')
-    .eq('id', user.id)
-    .single();
-
-  if (!profile) {
-    return NextResponse.json({ error: 'Profile not found' }, { status: 404 });
-  }
-
-  // Only SUPER_ADMIN can update tasks
-  if (profile.role !== 'SUPER_ADMIN') {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  // Check active Super Admin status using RPC
+  const { data: isActiveSuperAdmin, error: rpcError } = await supabase.rpc('is_current_user_active_super_admin');
+  
+  if (rpcError || isActiveSuperAdmin !== true) {
+    return NextResponse.json({ error: 'Forbidden - active Super Admin required' }, { status: 403 });
   }
 
   const { id } = await context.params;
@@ -134,14 +127,108 @@ export async function PATCH(
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  // Log activity
-  await supabase.from('task_activity_log').insert({
+  // Log activity using service-role client
+  const logResult = await insertActivityLog({
     task_id: id,
     actor_id: user.id,
     event_type: 'TASK_UPDATED',
     description: 'Task updated',
     metadata: updateData,
   });
+  
+  if (!logResult.success) {
+    console.error('[PATCH /tasks/[id]] Activity log failed:', logResult.error);
+  }
 
   return NextResponse.json({ task });
+}
+
+// DELETE /api/tasks/[id] - Delete task (soft delete for safety)
+export async function DELETE(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+
+  if (!user) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+
+  // Check active Super Admin status using RPC
+  const { data: isActiveSuperAdmin, error: rpcError } = await supabase.rpc('is_current_user_active_super_admin');
+  
+  if (rpcError || isActiveSuperAdmin !== true) {
+    return NextResponse.json({ error: 'Forbidden - active Super Admin required' }, { status: 403 });
+  }
+
+  const { id } = await context.params;
+
+  // Check if task has any completed or reviewed assignments
+  const { data: assignments } = await supabase
+    .from('task_assignments')
+    .select('id, status')
+    .eq('task_id', id);
+
+  const hasCompletedWork = assignments?.some((a: any) => 
+    a.status === 'COMPLETED' || a.status === 'REVIEW' || a.reviewed_at
+  );
+
+  if (hasCompletedWork) {
+    // Soft delete - mark task as cancelled
+    const { error } = await supabase
+      .from('tasks')
+      .update({ status: 'CANCELLED' })
+      .eq('id', id);
+
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+
+    // Cancel only non-completed assignments
+    // Preserve COMPLETED assignments for portfolio and historical records
+    await supabase
+      .from('task_assignments')
+      .update({ status: 'CANCELLED' })
+      .eq('task_id', id)
+      .neq('status', 'COMPLETED');
+
+    // Log activity
+    const logResult = await insertActivityLog({
+      task_id: id,
+      actor_id: user.id,
+      event_type: 'TASK_CANCELLED',
+      description: 'Task cancelled (soft delete due to completed work). COMPLETED assignments preserved.',
+    });
+
+    if (!logResult.success) {
+      console.error('[DELETE /tasks/[id]] Activity log failed:', logResult.error);
+    }
+
+    return NextResponse.json({ success: true, softDelete: true });
+  }
+
+  // Hard delete - no completed work, safe to delete permanently
+  const { error } = await supabase
+    .from('tasks')
+    .delete()
+    .eq('id', id);
+
+  if (error) {
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  // Log activity
+  const logResult = await insertActivityLog({
+    task_id: id,
+    actor_id: user.id,
+    event_type: 'TASK_DELETED',
+    description: 'Task permanently deleted',
+  });
+  
+  if (!logResult.success) {
+    console.error('[DELETE /tasks/[id]] Activity log failed:', logResult.error);
+  }
+
+  return NextResponse.json({ success: true, softDelete: false });
 }

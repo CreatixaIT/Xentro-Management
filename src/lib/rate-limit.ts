@@ -24,26 +24,32 @@ export async function checkRateLimit(
       return { allowed: true, remaining: maxRequests, resetAt: null };
     }
 
-    const supabase = createServiceRoleClient();
+    try {
+      const supabase = createServiceRoleClient();
 
-    const { data, error } = await supabase.rpc('check_rate_limit', {
-      p_identifier: identifier,
-      p_endpoint: endpoint,
-      p_max_requests: maxRequests,
-      p_window_seconds: windowSeconds,
-    });
+      const { data, error } = await supabase.rpc('check_rate_limit', {
+        p_identifier: identifier,
+        p_endpoint: endpoint,
+        p_max_requests: maxRequests,
+        p_window_seconds: windowSeconds,
+      });
 
-    if (error) {
-      console.error('[RateLimit] RPC error:', error);
-      // Fail open - allow request if rate limiter fails
+      if (error) {
+        console.error('[RateLimit] RPC error:', error);
+        // Fail open - allow request if rate limiter fails
+        return { allowed: true, remaining: maxRequests, resetAt: null };
+      }
+
+      return {
+        allowed: data.allowed,
+        remaining: data.remaining,
+        resetAt: data.reset_at,
+      };
+    } catch (error) {
+      console.error('[RateLimit] Service-role client error:', error);
+      // Fail open - allow request if service-role client fails
       return { allowed: true, remaining: maxRequests, resetAt: null };
     }
-
-    return {
-      allowed: data.allowed,
-      remaining: data.remaining,
-      resetAt: data.reset_at,
-    };
   } catch (error) {
     console.error('[RateLimit] Exception:', error);
     // Fail open - allow request if rate limiter fails

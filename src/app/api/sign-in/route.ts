@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server';
 import { createServiceRoleClient } from '@/lib/supabase/service-role';
 import { usernameSchema } from '@/lib/validation';
 import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
+import { cookies } from 'next/headers';
 
 export async function POST(request: NextRequest) {
   try {
@@ -54,8 +55,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Authenticate with Supabase using email
+    // Create Supabase client with cookie handling
+    const cookieStore = await cookies();
     const supabase = await createClient();
+
+    // Authenticate with Supabase using email
     const { data: authData, error: authError } = await supabase.auth.signInWithPassword({
       email: profile.email,
       password,
@@ -92,7 +96,9 @@ export async function POST(request: NextRequest) {
 
     // Account is ACTIVE - redirect to appropriate dashboard
     const redirectUrl = profile.role === 'SUPER_ADMIN' ? '/admin' : '/dashboard';
-    return NextResponse.json(
+
+    // Create response and set cookies from the Supabase session
+    const response = NextResponse.json(
       {
         success: true,
         message: 'Sign in successful',
@@ -107,6 +113,14 @@ export async function POST(request: NextRequest) {
         },
       }
     );
+
+    // Manually set cookies from the cookie store to the response
+    const allCookies = cookieStore.getAll();
+    allCookies.forEach(({ name, value, ...options }) => {
+      response.cookies.set(name, value, options);
+    });
+
+    return response;
   } catch (error) {
     console.error('Sign in error:', error);
     return NextResponse.json(

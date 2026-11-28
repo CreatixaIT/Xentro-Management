@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server';
+import { insertActivityLog } from '@/lib/supabase/service-role';
 import { NextResponse } from 'next/server';
 
 // POST /api/tasks/[id]/assignments - Create assignment
@@ -13,14 +14,11 @@ export async function POST(
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('id, role, status')
-    .eq('id', user.id)
-    .single();
-
-  if (!profile || profile.role !== 'SUPER_ADMIN') {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  // Check active Super Admin status using RPC
+  const { data: isActiveSuperAdmin, error: rpcError } = await supabase.rpc('is_current_user_active_super_admin');
+  
+  if (rpcError || isActiveSuperAdmin !== true) {
+    return NextResponse.json({ error: 'Forbidden - active Super Admin required' }, { status: 403 });
   }
 
   const { id } = await context.params;
@@ -64,7 +62,7 @@ export async function POST(
     return NextResponse.json({ error: 'Start date cannot be after due date' }, { status: 400 });
   }
 
-  // Create assignment
+  // Create assignment using authenticated client
   const { data: assignment, error } = await supabase
     .from('task_assignments')
     .insert({
@@ -82,8 +80,8 @@ export async function POST(
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  // Log activity
-  await supabase.from('task_activity_log').insert({
+  // Log activity using service-role client
+  const logResult = await insertActivityLog({
     task_id: id,
     assignment_id: assignment.id,
     actor_id: user.id,
@@ -91,6 +89,10 @@ export async function POST(
     description: `Task assigned to employee ${employee_id}`,
     metadata: { employee_id },
   });
+  
+  if (!logResult.success) {
+    console.error('[POST /tasks/[id]/assignments] Activity log failed:', logResult.error);
+  }
 
   return NextResponse.json({ assignment });
 }

@@ -1,7 +1,7 @@
 import { createClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
 import AdminLayout from '@/components/AdminLayout';
-import TasksClient from '@/components/TasksClient';
+import TaskManagementClient from '@/components/TaskManagementClient';
 
 export default async function AdminTasksPage() {
   const supabase = await createClient();
@@ -25,7 +25,7 @@ export default async function AdminTasksPage() {
 
   return (
     <AdminLayout profile={profile}>
-      <TasksClient />
+      <TaskManagementClient />
     </AdminLayout>
   );
 }
