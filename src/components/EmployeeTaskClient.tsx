@@ -1,8 +1,12 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Clock, Calendar, CheckCircle, AlertCircle, Send, X, Plus, BarChart3 } from 'lucide-react';
+import { Clock, Calendar, CheckCircle, AlertCircle, Send, X, Plus, BarChart3, Folder } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import TaskTimer from '@/components/TaskTimer';
+import TaskSubtasks from '@/components/TaskSubtasks';
+import TaskAttachments from '@/components/TaskAttachments';
+import TaskComments from '@/components/TaskComments';
 
 export default function EmployeeTaskClient() {
   const supabase = createClient();
@@ -32,6 +36,10 @@ export default function EmployeeTaskClient() {
       .from('tasks')
       .select(`
         *,
+        projects (
+          id,
+          name
+        ),
         task_assignments (
           id,
           employee_id,
@@ -265,6 +273,14 @@ function TaskSection({ title, tasks, getPriorityColor, getStatusColor, onSelectT
               >
                 <div className="flex items-start justify-between">
                   <div className="flex-1">
+                    {task.projects?.name && (
+                      <div className="mb-1.5">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-100 text-purple-700 border border-purple-200">
+                          <Folder className="w-3 h-3" />
+                          <span>{task.projects.name}</span>
+                        </span>
+                      </div>
+                    )}
                     <h3 className="font-semibold text-gray-900">{task.title}</h3>
                     <p className="text-sm text-gray-600 mt-1 line-clamp-2">{task.description || 'No description'}</p>
                     <div className="flex gap-4 mt-2 text-sm text-gray-500">
@@ -488,6 +504,20 @@ function TaskDetailModal({ task, assignment, onClose, onRefresh }: any) {
                   <div className="text-red-800 font-medium">⚠️ This task is overdue</div>
                 </div>
               )}
+
+              {/* Live Timer */}
+              {!isReadOnly && (
+                <TaskTimer assignmentId={assignment.id} onTimeLogged={onRefresh} />
+              )}
+
+              {/* Checklist & Subtasks */}
+              <TaskSubtasks taskId={task.id} canManage={false} />
+
+              {/* Attachments / Deliverables */}
+              <TaskAttachments taskId={task.id} assignmentId={assignment.id} canUpload={!isReadOnly} />
+
+              {/* Comments & Discussion */}
+              <TaskComments taskId={task.id} />
             </div>
           )}
 

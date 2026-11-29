@@ -1,8 +1,12 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Plus, Calendar, UserCheck, Clock, AlertCircle, CheckCircle, Eye, MoreVertical, X } from 'lucide-react';
+import { Plus, Calendar, UserCheck, Clock, AlertCircle, CheckCircle, Eye, MoreVertical, X, Folder, LayoutGrid, CheckSquare } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import KanbanBoard from '@/components/KanbanBoard';
+import TaskSubtasks from '@/components/TaskSubtasks';
+import TaskAttachments from '@/components/TaskAttachments';
+import TaskComments from '@/components/TaskComments';
 
 export default function TaskManagementClient() {
   const supabase = createClient();
@@ -10,20 +14,39 @@ export default function TaskManagementClient() {
   const [statistics, setStatistics] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [selectedPeriod, setSelectedPeriod] = useState('monthly');
+  const [selectedProject, setSelectedProject] = useState('all');
+  const [projectsList, setProjectsList] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [selectedTask, setSelectedTask] = useState<any>(null);
   const [selectedEmployee, setSelectedEmployee] = useState<string | null>(null);
 
   useEffect(() => {
+    loadProjects();
+  }, []);
+
+  useEffect(() => {
     loadTasks();
     loadStatistics();
-  }, [selectedPeriod]);
+  }, [selectedPeriod, selectedProject]);
+
+  const loadProjects = async () => {
+    try {
+      const res = await fetch('/api/projects');
+      if (res.ok) {
+        const data = await res.json();
+        setProjectsList(data.projects || []);
+      }
+    } catch (e) {
+      console.error('Error loading projects list:', e);
+    }
+  };
 
   const loadTasks = async () => {
     setLoading(true);
     try {
-      const response = await fetch('/api/tasks');
+      const url = selectedProject !== 'all' ? `/api/tasks?project_id=${selectedProject}` : '/api/tasks';
+      const response = await fetch(url);
       if (!response.ok) {
         const error = await response.json();
         console.error('Error loading tasks:', error);
@@ -185,25 +208,42 @@ export default function TaskManagementClient() {
         </div>
       )}
 
-      {/* Period Selector */}
-      <div className="flex items-center gap-4 bg-white/10 backdrop-blur-xl rounded-xl p-4 border border-white/20">
-        <span className="text-white/60">Period:</span>
-        <select
-          value={selectedPeriod}
-          onChange={(e) => setSelectedPeriod(e.target.value)}
-          className="bg-white/10 text-white border border-white/20 rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-purple-500"
-        >
-          <option value="daily">Daily</option>
-          <option value="weekly">Weekly</option>
-          <option value="monthly">Monthly</option>
-          <option value="yearly">Yearly</option>
-        </select>
+      {/* Filter Bar (Period & Project) */}
+      <div className="flex flex-wrap items-center gap-4 bg-white/10 backdrop-blur-xl rounded-xl p-4 border border-white/20">
+        <div className="flex items-center gap-2">
+          <span className="text-white/60 text-sm">Period:</span>
+          <select
+            value={selectedPeriod}
+            onChange={(e) => setSelectedPeriod(e.target.value)}
+            className="bg-white/10 text-white border border-white/20 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 [&>option]:bg-gray-900"
+          >
+            <option value="daily">Daily</option>
+            <option value="weekly">Weekly</option>
+            <option value="monthly">Monthly</option>
+            <option value="yearly">Yearly</option>
+          </select>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span className="text-white/60 text-sm">Project:</span>
+          <select
+            value={selectedProject}
+            onChange={(e) => setSelectedProject(e.target.value)}
+            className="bg-white/10 text-white border border-white/20 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 [&>option]:bg-gray-900"
+          >
+            <option value="all">All Projects</option>
+            {projectsList.map((p: any) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {/* Tabs */}
       <div className="flex gap-2 bg-white/10 backdrop-blur-xl rounded-xl p-2 border border-white/20 overflow-x-auto">
         {[
           { id: 'dashboard', label: 'Dashboard', icon: <Clock className="w-4 h-4" /> },
+          { id: 'kanban', label: 'Kanban Board', icon: <LayoutGrid className="w-4 h-4 text-purple-300" /> },
           { id: 'today', label: "Today's", icon: <CheckCircle className="w-4 h-4" /> },
           { id: 'upcoming', label: 'Upcoming', icon: <Calendar className="w-4 h-4" /> },
           { id: 'in-progress', label: 'In Progress', icon: <Clock className="w-4 h-4" /> },
@@ -230,6 +270,10 @@ export default function TaskManagementClient() {
       </div>
 
       {/* Task Lists */}
+      {activeTab === 'kanban' && (
+        <KanbanBoard tasks={tasks} onSelectTask={setSelectedTask} onRefresh={loadTasks} />
+      )}
+
       {activeTab === 'dashboard' && (
         <div className="space-y-6">
           <TaskSection title="Today's Tasks" tasks={getTodayTasks()} getPriorityColor={getPriorityColor} getStatusColor={getStatusColor} onSelectTask={setSelectedTask} />
@@ -304,6 +348,17 @@ function TaskSection({ title, tasks, getPriorityColor, getStatusColor, onSelectT
             >
               <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
                 <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 mb-1">
+                    {task.projects?.name && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                        <Folder className="w-3 h-3" />
+                        <span>{task.projects.name}</span>
+                      </span>
+                    )}
+                    {task.category && (
+                      <span className="text-[11px] text-white/40">#{task.category}</span>
+                    )}
+                  </div>
                   <h3 className="font-semibold text-white truncate">{task.title}</h3>
                   <p className="text-sm text-white/60 mt-1 line-clamp-2">{task.description || 'No description'}</p>
                   <div className="flex flex-wrap gap-2 mt-2 text-xs md:text-sm text-white/50">
@@ -456,6 +511,7 @@ function CreateTaskModal({ onClose, onSuccess }: any) {
   const [loading, setLoading] = useState(false);
   const [loadingEmployees, setLoadingEmployees] = useState(false);
   const [employees, setEmployees] = useState<any[]>([]);
+  const [projects, setProjects] = useState<any[]>([]);
   const [employeeSearch, setEmployeeSearch] = useState('');
   const [showEmployeeDropdown, setShowEmployeeDropdown] = useState(false);
   const dropdownRef = React.useRef<HTMLDivElement>(null);
@@ -464,6 +520,7 @@ function CreateTaskModal({ onClose, onSuccess }: any) {
     description: '',
     category: '',
     priority: 'MEDIUM',
+    project_id: '',
     start_date: '',
     due_date: '',
     assigned_employees: [] as string[],
@@ -485,7 +542,20 @@ function CreateTaskModal({ onClose, onSuccess }: any) {
 
   useEffect(() => {
     loadEmployees();
+    loadProjects();
   }, []);
+
+  const loadProjects = async () => {
+    try {
+      const res = await fetch('/api/projects');
+      if (res.ok) {
+        const data = await res.json();
+        setProjects(data.projects || []);
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
 
   const loadEmployees = async () => {
     setLoadingEmployees(true);
@@ -591,6 +661,21 @@ function CreateTaskModal({ onClose, onSuccess }: any) {
               placeholder="Task description and instructions"
             />
           </div>
+
+          <div>
+            <label className="block text-white/80 text-sm mb-2">Assign to Project (Optional)</label>
+            <select
+              value={formData.project_id}
+              onChange={(e) => setFormData({ ...formData, project_id: e.target.value })}
+              className="w-full bg-white/10 text-white border border-white/20 rounded-lg px-4 py-3 focus:outline-none focus:ring-2 focus:ring-purple-500 [&>option]:bg-gray-900"
+            >
+              <option value="">-- Independent Task (No Project) --</option>
+              {projects.map((p: any) => (
+                <option key={p.id} value={p.id}>📁 {p.name}</option>
+              ))}
+            </select>
+          </div>
+
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block text-white/80 text-sm mb-2">Priority</label>
@@ -1080,6 +1165,13 @@ function TaskDetailModal({ task, onClose, onRefresh }: any) {
                     </div>
                   ))}
                 </div>
+              </div>
+
+              {/* Task Subtasks, Attachments, and Discussion */}
+              <div className="space-y-6 pt-4 border-t border-white/10">
+                <TaskSubtasks taskId={task.id} canManage={true} />
+                <TaskAttachments taskId={task.id} canUpload={true} />
+                <TaskComments taskId={task.id} />
               </div>
             </>
           )}

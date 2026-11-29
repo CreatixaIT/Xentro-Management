@@ -27,9 +27,10 @@ export async function GET(request: Request) {
   const status = searchParams.get('status');
   const category = searchParams.get('category');
   const priority = searchParams.get('priority');
+  const projectId = searchParams.get('project_id');
 
   // Execute query using manual join approach (Supabase nested select is problematic)
-  const { data: tasks, error } = await supabase
+  let query = supabase
     .from('tasks')
     .select(`
       id,
@@ -38,6 +39,7 @@ export async function GET(request: Request) {
       category,
       priority,
       project_id,
+      milestone_id,
       start_date,
       due_date,
       duration_days,
@@ -47,6 +49,21 @@ export async function GET(request: Request) {
       updated_at
     `)
     .order('created_at', { ascending: false });
+
+  if (projectId) {
+    query = query.eq('project_id', projectId);
+  }
+  if (status && status !== 'all') {
+    query = query.eq('status', status);
+  }
+  if (priority && priority !== 'all') {
+    query = query.eq('priority', priority);
+  }
+  if (category && category !== 'all') {
+    query = query.eq('category', category);
+  }
+
+  const { data: tasks, error } = await query;
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
@@ -91,9 +108,24 @@ export async function GET(request: Request) {
     });
   }
 
-  // Attach assignments to tasks
+  // Fetch project names
+  const projectIds = Array.from(new Set(tasks?.map((t: any) => t.project_id).filter(Boolean)));
+  let projectMap: Record<string, any> = {};
+  if (projectIds.length > 0) {
+    const { data: projectsData } = await supabase
+      .from('projects')
+      .select('id, name')
+      .in('id', projectIds);
+
+    projectsData?.forEach((p: any) => {
+      projectMap[p.id] = p;
+    });
+  }
+
+  // Attach assignments and projects to tasks
   const tasksWithAssignments = tasks?.map((task: any) => ({
     ...task,
+    projects: task.project_id ? projectMap[task.project_id] || null : null,
     task_assignments: assignments
       .filter((a: any) => a.task_id === task.id)
       .map((assignment: any) => ({
@@ -226,6 +258,15 @@ export async function POST(request: Request) {
           console.error('[POST /tasks] Assignment activity log failed:', assignmentLogResult.error);
         }
       }
+    }
+  }
+
+  // Recalculate project stats if task is linked to a project
+  if (project_id) {
+    try {
+      await supabase.rpc('recalculate_project_stats', { target_project_id: project_id });
+    } catch (e) {
+      console.error('Failed to recalculate project stats:', e);
     }
   }
 

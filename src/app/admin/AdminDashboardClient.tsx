@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, LineChart, Line } from 'recharts';
-import { Users, UserCheck, Clock, Key, Calendar, TrendingUp, UserCheck as UserCheckIcon, Key as KeyIcon, Calendar as CalendarIcon, Package, DollarSign, Box, TrendingDown } from 'lucide-react';
+import { Users, UserCheck, Clock, Key, Calendar, TrendingUp, UserCheck as UserCheckIcon, Key as KeyIcon, Calendar as CalendarIcon, Package, DollarSign, Box, TrendingDown, Folder, CheckSquare } from 'lucide-react';
 
 interface Stats {
   totalEmployees: number;
@@ -12,6 +12,10 @@ interface Stats {
   suspendedEmployees: number;
   pendingResetRequests: number;
   pendingLeaveRequests: number;
+  totalProjects?: number;
+  activeProjects?: number;
+  totalTasks?: number;
+  pendingReviewTasks?: number;
   registrationsByDate: Record<string, number>;
 }
 
@@ -164,6 +168,34 @@ export default function AdminDashboardClient({ profile }: AdminDashboardClientPr
           value={stats?.pendingLeaveRequests || 0}
           icon={<CalendarIcon className="w-5 h-5" />}
           href="/admin/leave-requests"
+        />
+      </div>
+
+      {/* Projects & Tasks Overview Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard
+          title="Active Projects"
+          value={stats?.activeProjects || 0}
+          icon={<Folder className="w-5 h-5 text-purple-400" />}
+          href="/admin/projects"
+        />
+        <StatCard
+          title="Total Projects"
+          value={stats?.totalProjects || 0}
+          icon={<Folder className="w-5 h-5 text-indigo-400" />}
+          href="/admin/projects"
+        />
+        <StatCard
+          title="Total Tasks"
+          value={stats?.totalTasks || 0}
+          icon={<CheckSquare className="w-5 h-5 text-blue-400" />}
+          href="/admin/tasks"
+        />
+        <StatCard
+          title="Tasks Under Review"
+          value={stats?.pendingReviewTasks || 0}
+          icon={<Clock className="w-5 h-5 text-amber-400" />}
+          href="/admin/tasks"
         />
       </div>
 

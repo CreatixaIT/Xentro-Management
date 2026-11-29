@@ -1,7 +1,7 @@
 import { createClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
 import AdminLayout from '@/components/AdminLayout';
-import ProjectsClient from '@/components/ProjectsClient';
+import AdminProjectsClient from '@/components/AdminProjectsClient';
 
 export default async function AdminProjectsPage() {
   const supabase = await createClient();
@@ -25,7 +25,7 @@ export default async function AdminProjectsPage() {
 
   return (
     <AdminLayout profile={profile}>
-      <ProjectsClient />
+      <AdminProjectsClient />
     </AdminLayout>
   );
 }

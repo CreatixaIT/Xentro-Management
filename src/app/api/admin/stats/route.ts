@@ -30,12 +30,20 @@ export async function GET(request: NextRequest) {
       { count: pendingEmployees },
       { count: suspendedEmployees },
       { count: pendingResetRequests },
+      { count: totalProjects },
+      { count: activeProjects },
+      { count: totalTasks },
+      { count: pendingReviewTasks },
     ] = await Promise.all([
       serviceRoleClient.from('profiles').select('*', { count: 'exact', head: true }),
       serviceRoleClient.from('profiles').select('*', { count: 'exact', head: true }).eq('status', 'ACTIVE'),
       serviceRoleClient.from('profiles').select('*', { count: 'exact', head: true }).eq('status', 'PENDING'),
       serviceRoleClient.from('profiles').select('*', { count: 'exact', head: true }).eq('status', 'SUSPENDED'),
       serviceRoleClient.from('password_reset_requests').select('*', { count: 'exact', head: true }).eq('status', 'PENDING'),
+      serviceRoleClient.from('projects').select('*', { count: 'exact', head: true }),
+      serviceRoleClient.from('projects').select('*', { count: 'exact', head: true }).eq('status', 'ACTIVE'),
+      serviceRoleClient.from('tasks').select('*', { count: 'exact', head: true }),
+      serviceRoleClient.from('task_assignments').select('*', { count: 'exact', head: true }).eq('status', 'REVIEW'),
     ]);
 
     // Get pending leave requests count (handle case where table doesn't exist yet)
@@ -75,6 +83,10 @@ export async function GET(request: NextRequest) {
       suspendedEmployees: suspendedEmployees || 0,
       pendingResetRequests: pendingResetRequests || 0,
       pendingLeaveRequests: pendingLeaveRequests || 0,
+      totalProjects: totalProjects || 0,
+      activeProjects: activeProjects || 0,
+      totalTasks: totalTasks || 0,
+      pendingReviewTasks: pendingReviewTasks || 0,
       registrationsByDate,
     });
   } catch (error) {

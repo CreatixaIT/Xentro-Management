@@ -78,6 +78,37 @@ export async function POST(
     if (!logResult.success) {
       console.error('[POST /task-assignments/[id]/review] Activity log failed:', logResult.error);
     }
+
+    // Check if all assignments for the task are now COMPLETED
+    const { data: allTaskAssignments } = await supabase
+      .from('task_assignments')
+      .select('id, status')
+      .eq('task_id', assignment.task_id);
+
+    const allCompleted = allTaskAssignments && allTaskAssignments.length > 0 &&
+      allTaskAssignments.every(a => a.status === 'COMPLETED' || a.id === id);
+
+    if (allCompleted) {
+      await supabase
+        .from('tasks')
+        .update({ status: 'COMPLETED', completed_at: new Date().toISOString() })
+        .eq('id', assignment.task_id);
+    }
+
+    // Recalculate project stats if linked to a project
+    const { data: parentTask } = await supabase
+      .from('tasks')
+      .select('project_id')
+      .eq('id', assignment.task_id)
+      .single();
+
+    if (parentTask?.project_id) {
+      try {
+        await supabase.rpc('recalculate_project_stats', { target_project_id: parentTask.project_id });
+      } catch (e) {
+        console.error('Failed to recalculate project stats:', e);
+      }
+    }
   } else if (action === 'REQUEST_REVISION') {
     const { error } = await supabase
       .from('task_assignments')
